@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { RecordStatus } from "@prisma/client";
-import { deductFromRewardPool, getRewardPoolBalance } from "@/lib/rewardPool";
+import { deductFromRewardPool, getRewardPoolBalance, getRewardPoolHistory } from "@/lib/rewardPool";
 
 export const dynamic = "force-dynamic";
 
@@ -33,8 +33,11 @@ export async function GET() {
       createdAt: h.createdAt,
     }));
 
-    const poolBalance = await getRewardPoolBalance();
-    return NextResponse.json({ success: true, history: formatted, poolBalance });
+    const [poolBalance, poolHistory] = await Promise.all([
+      getRewardPoolBalance(),
+      getRewardPoolHistory(),
+    ]);
+    return NextResponse.json({ success: true, history: formatted, poolBalance, poolHistory });
   } catch (error: any) {
     console.error("Lỗi lấy lịch sử quay:", error);
     return NextResponse.json({ error: error.message || "Lỗi server" }, { status: 500 });
@@ -115,15 +118,18 @@ export async function POST(req: NextRequest) {
     const matchedOpt = options.find((o) => o.id === prizeId);
 
     const discountAmount = matchedOpt?.discountAmount ?? (
+      matchedOpt?.rewardType === "DISCOUNT_20K" ? 20000 :
       matchedOpt?.rewardType === "DISCOUNT_10K" ? 10000 :
       matchedOpt?.rewardType === "DISCOUNT_5K" ? 5000 :
       matchedOpt?.rewardType === "DISCOUNT_2K" ? 2000 :
       prizeId === "6" ? 10000 :
-      prizeId === "5" ? 5000 :
-      prizeId === "4" ? 2000 : 0
+      prizeId === "5" ? 20000 :
+      prizeId === "4" ? 5000 : 0
     );
     const isFreeMatch = matchedOpt?.isFreeMatch ?? (matchedOpt?.rewardType === "FREE_MATCH" || prizeId === "8");
     const isFreeDrink = matchedOpt?.isFreeDrink ?? (matchedOpt?.rewardType === "FREE_DRINK" || prizeId === "7");
+    const isMotm = matchedOpt?.rewardType === "MOTM_NEXT_MATCH" || label.toLowerCase().includes("motm");
+    const isNoneReward = matchedOpt?.rewardType === "NONE" || (discountAmount === 0 && !isFreeMatch && !isFreeDrink && !isMotm);
 
     const [updatedMember, newReward] = await prisma.$transaction([
       prisma.member.update({
@@ -141,20 +147,24 @@ export async function POST(req: NextRequest) {
           discountAmount,
           isFreeMatch,
           isFreeDrink,
-          isUsed: false,
+          isUsed: isNoneReward,
+          ...(isNoneReward ? { note: "none_reward" } : {}),
         },
       }),
     ]);
 
     // Trừ quỹ thưởng nếu trúng voucher discount tiền
+    let poolBalance: number | undefined;
     if (discountAmount > 0) {
-      await deductFromRewardPool(discountAmount, `Trúng voucher ${label} của ${member.user?.name || member.code}`);
+      const displayName = member.user?.name ? `${member.user.name} (${member.code})` : member.code;
+      poolBalance = await deductFromRewardPool(discountAmount, `Trúng ${label}`, displayName);
     }
 
     return NextResponse.json({
       success: true,
       spinsRemaining: updatedMember.spinsAvailable,
       reward: newReward,
+      ...(poolBalance !== undefined ? { poolBalance } : {}),
     });
   } catch (error: any) {
     console.error("Lỗi khi xử lý vòng quay:", error);

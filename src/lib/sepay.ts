@@ -196,7 +196,7 @@ export async function processSepayTransaction(
             },
           },
         },
-        member: { select: { code: true } },
+        member: { select: { code: true, user: { select: { name: true } } } },
       },
     });
 
@@ -215,7 +215,7 @@ export async function processSepayTransaction(
               },
             },
           },
-          member: { select: { code: true } },
+          member: { select: { code: true, user: { select: { name: true } } } },
         },
       });
     }
@@ -302,9 +302,13 @@ export async function processSepayTransaction(
       (item) => item.record.session?.code === LATE_PENALTY_SESSION_CODE
     );
     if (penaltyItem && penaltyItem.record.amountRequired > 0) {
+      const mName = bundle.member?.user?.name
+        ? `${bundle.member.user.name} (${bundle.member.code})`
+        : bundle.member?.code;
       await addToRewardPool(
         penaltyItem.record.amountRequired,
-        `Nộp phạt chậm bundle ${bundle.bundleCode} của ${bundle.member?.code}`
+        `Nộp phạt chậm (SePay ${bundle.bundleCode})`,
+        mName
       );
     }
 

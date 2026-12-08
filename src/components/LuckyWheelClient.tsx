@@ -45,6 +45,16 @@ export interface SpinHistoryItem {
   createdAt: string;
 }
 
+export interface RewardPoolHistoryItem {
+  id: string;
+  type: "ADD" | "DEDUCT";
+  amount: number;
+  balanceAfter: number;
+  memberName?: string;
+  reason: string;
+  createdAt: string;
+}
+
 function adjustBrightness(hex: string, percent: number): string {
   const cleanHex = hex.replace("#", "");
   const num = parseInt(cleanHex.length === 3 ? cleanHex.split("").map((c) => c + c).join("") : cleanHex, 16);
@@ -97,6 +107,8 @@ export function LuckyWheelClient({ currentUser, loggedInMemberId }: LuckyWheelCl
   const [showWinnerModal, setShowWinnerModal] = useState<boolean>(false);
   const [history, setHistory] = useState<SpinHistoryItem[]>([]);
   const [poolBalance, setPoolBalance] = useState<number>(0);
+  const [poolHistory, setPoolHistory] = useState<RewardPoolHistoryItem[]>([]);
+  const [showPoolHistory, setShowPoolHistory] = useState<boolean>(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -144,6 +156,9 @@ export function LuckyWheelClient({ currentUser, loggedInMemberId }: LuckyWheelCl
       }
       if (typeof data.poolBalance === "number") {
         setPoolBalance(data.poolBalance);
+      }
+      if (Array.isArray(data.poolHistory)) {
+        setPoolHistory(data.poolHistory);
       }
     } catch (e) {
       console.error("Lỗi tải lịch sử quay:", e);
@@ -502,7 +517,7 @@ export function LuckyWheelClient({ currentUser, loggedInMemberId }: LuckyWheelCl
                 ? {
                     ...m,
                     spinsAvailable: data.spinsRemaining,
-                    rewards: [data.reward, ...m.rewards],
+                    rewards: data.reward && !data.reward.isUsed ? [data.reward, ...m.rewards] : m.rewards,
                   }
                 : m
             )
@@ -618,7 +633,10 @@ export function LuckyWheelClient({ currentUser, loggedInMemberId }: LuckyWheelCl
               Đóng đủ quỹ là có quà · Quẩy ngay nhận Voucher & Free sân cực cháy 🔥
             </p>
             {/* Hũ Quỹ Thưởng Từ Nộp Phạt */}
-            <div
+            <button
+              type="button"
+              onClick={() => setShowPoolHistory((v) => !v)}
+              title="Xem lịch sử cộng/trừ quỹ thưởng"
               style={{
                 display: "inline-flex",
                 alignItems: "center",
@@ -630,13 +648,17 @@ export function LuckyWheelClient({ currentUser, loggedInMemberId }: LuckyWheelCl
                 fontSize: "0.78rem",
                 color: "#facc15",
                 fontWeight: 700,
+                cursor: "pointer",
               }}
             >
               <span>💰 Quỹ thưởng (nộp phạt):</span>
               <span style={{ fontSize: "0.88rem", color: "#fef08a" }}>
                 {new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" }).format(poolBalance)}
               </span>
-            </div>
+              <span style={{ fontSize: "0.68rem", opacity: 0.85, marginLeft: "2px" }}>
+                {showPoolHistory ? "▲ Ẩn" : "▾ Lịch sử"}
+              </span>
+            </button>
           </div>
         </div>
 
@@ -689,6 +711,93 @@ export function LuckyWheelClient({ currentUser, loggedInMemberId }: LuckyWheelCl
           </div>
         </div>
       </div>
+
+      {/* Bảng minh bạch Lịch sử Quỹ Thưởng (gọn nhẹ) */}
+      {showPoolHistory && (
+        <div
+          className="glass-card"
+          style={{
+            padding: "12px 16px",
+            borderRadius: "12px",
+            border: "1px solid rgba(234,179,8,0.3)",
+            background: "rgba(15, 23, 42, 0.75)",
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
+            <span style={{ fontSize: "0.82rem", fontWeight: 800, color: "#facc15" }}>
+              📜 Lịch sử Quỹ thưởng ({poolHistory.length})
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowPoolHistory(false)}
+              style={{
+                background: "transparent",
+                border: "none",
+                color: "var(--muted-foreground)",
+                fontSize: "0.75rem",
+                cursor: "pointer",
+              }}
+            >
+              Đóng ✕
+            </button>
+          </div>
+
+          {poolHistory.length === 0 ? (
+            <div style={{ fontSize: "0.75rem", color: "var(--muted-foreground)", padding: "6px 0" }}>
+              Chưa có lịch sử biến động quỹ thưởng.
+            </div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: "6px", maxHeight: "210px", overflowY: "auto" }}>
+              {poolHistory.map((item) => {
+                const isAdd = item.type === "ADD";
+                const formattedAmount = new Intl.NumberFormat("vi-VN").format(item.amount) + "đ";
+                const formattedDate = new Date(item.createdAt).toLocaleDateString("vi-VN", {
+                  day: "2-digit",
+                  month: "2-digit",
+                  year: "numeric",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                });
+                return (
+                  <div
+                    key={item.id}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: "10px",
+                      padding: "6px 10px",
+                      borderRadius: "8px",
+                      background: "rgba(255,255,255,0.03)",
+                      border: "1px solid rgba(255,255,255,0.06)",
+                      fontSize: "0.76rem",
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", minWidth: 0 }}>
+                      <span
+                        style={{
+                          fontWeight: 800,
+                          color: isAdd ? "#4ade80" : "#f87171",
+                          minWidth: "68px",
+                        }}
+                      >
+                        {isAdd ? `+${formattedAmount}` : `-${formattedAmount}`}
+                      </span>
+                      {item.memberName && (
+                        <span style={{ fontWeight: 700, color: "#f8fafc" }}>{item.memberName}</span>
+                      )}
+                      <span style={{ color: "var(--muted-foreground)" }}>· {item.reason}</span>
+                    </div>
+                    <span style={{ fontSize: "0.7rem", color: "var(--muted-foreground)", whiteSpace: "nowrap" }}>
+                      {formattedDate}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* TAB 1: MÀN HÌNH QUAY THƯỞNG */}
       {activeTab === "wheel" && (
@@ -983,7 +1092,15 @@ export function LuckyWheelClient({ currentUser, loggedInMemberId }: LuckyWheelCl
           {/* Cột phải: Kho Voucher của Thành viên & Lịch sử quay toàn đội */}
           <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
             {/* Kho Voucher & Quà của Thành Viên Đang Chọn */}
-            {selectedMember && (
+            {selectedMember && (() => {
+              const visibleRewards = (selectedMember.rewards || []).filter(
+                (rw) =>
+                  rw.discountAmount > 0 ||
+                  rw.isFreeMatch ||
+                  rw.isFreeDrink ||
+                  rw.label.toLowerCase().includes("motm")
+              );
+              return (
               <div
                 className="glass-card"
                 style={{
@@ -998,13 +1115,13 @@ export function LuckyWheelClient({ currentUser, loggedInMemberId }: LuckyWheelCl
                     <Gift size={16} color="#4ade80" /> Kho Quà & Voucher: {selectedMember.name}
                   </span>
                   <span style={{ fontSize: "0.72rem", background: "rgba(34,197,94,0.15)", color: "#4ade80", padding: "2px 8px", borderRadius: "999px", fontWeight: 700 }}>
-                    {selectedMember.rewards?.length || 0} phần thưởng
+                    {visibleRewards.length} phần thưởng
                   </span>
                 </div>
 
                 <div style={{ display: "flex", flexDirection: "column", gap: "6px", maxHeight: "160px", overflowY: "auto" }}>
-                  {selectedMember.rewards && selectedMember.rewards.length > 0 ? (
-                    selectedMember.rewards.map((rw) => (
+                  {visibleRewards.length > 0 ? (
+                    visibleRewards.map((rw) => (
                       <div
                         key={rw.id}
                         style={{
@@ -1035,12 +1152,13 @@ export function LuckyWheelClient({ currentUser, loggedInMemberId }: LuckyWheelCl
                     ))
                   ) : (
                     <div style={{ fontSize: "0.75rem", color: "var(--muted-foreground)", textAlign: "center", padding: "12px 0" }}>
-                      Chưa có voucher nào. Hãy quay thưởng để trúng Discount 2k/5k/10k & Free sân!
+                      Chưa có voucher nào. Hãy quay thưởng để trúng Voucher 5k/10k/20k & MOTM!
                     </div>
                   )}
                 </div>
               </div>
-            )}
+              );
+            })()}
 
             {/* Bảng Lịch sử quay FC (Toàn đội) */}
             <div
@@ -1169,6 +1287,8 @@ export function LuckyWheelClient({ currentUser, loggedInMemberId }: LuckyWheelCl
                         background:
                           opt.rewardType === "FREE_MATCH"
                             ? "rgba(239,68,68,0.2)"
+                            : opt.rewardType === "DISCOUNT_20K"
+                            ? "rgba(168,85,247,0.2)"
                             : opt.rewardType === "DISCOUNT_10K"
                             ? "rgba(236,72,153,0.2)"
                             : opt.rewardType === "DISCOUNT_5K"
@@ -1183,6 +1303,8 @@ export function LuckyWheelClient({ currentUser, loggedInMemberId }: LuckyWheelCl
                         color:
                           opt.rewardType === "FREE_MATCH"
                             ? "#f87171"
+                            : opt.rewardType === "DISCOUNT_20K"
+                            ? "#c084fc"
                             : opt.rewardType === "DISCOUNT_10K"
                             ? "#f472b6"
                             : opt.rewardType === "DISCOUNT_5K"
@@ -1198,6 +1320,8 @@ export function LuckyWheelClient({ currentUser, loggedInMemberId }: LuckyWheelCl
                     >
                       {opt.rewardType === "FREE_MATCH"
                         ? "🎰 Free sân"
+                        : opt.rewardType === "DISCOUNT_20K"
+                        ? "💎 Giảm 20k"
                         : opt.rewardType === "DISCOUNT_10K"
                         ? "🎁 Giảm 10k"
                         : opt.rewardType === "DISCOUNT_5K"
@@ -1294,6 +1418,7 @@ export function LuckyWheelClient({ currentUser, loggedInMemberId }: LuckyWheelCl
                       <option value="DISCOUNT_2K">🪙 Giảm 2k tiền sân</option>
                       <option value="DISCOUNT_5K">💵 Giảm 5k tiền sân</option>
                       <option value="DISCOUNT_10K">🎁 Giảm 10k tiền sân</option>
+                      <option value="DISCOUNT_20K">💎 Giảm 20k tiền sân</option>
                       <option value="MOTM_NEXT_MATCH">⭐ Làm MOTM trận sau</option>
                       <option value="FREE_DRINK">🥤 Được Duy mời nước</option>
                       <option value="FREE_MATCH">🎰 Free 100% tiền sân</option>
@@ -1468,7 +1593,7 @@ export function LuckyWheelClient({ currentUser, loggedInMemberId }: LuckyWheelCl
 
             <div style={{ fontSize: "0.85rem", color: "var(--muted-foreground)", lineHeight: 1.5 }}>
               Chúc mừng <strong>{selectedMember.name}</strong> đã ẵm được quà!
-              {(["DISCOUNT_2K","DISCOUNT_5K","DISCOUNT_10K"].includes(winningPrize.rewardType) || (winningPrize.discountAmount ?? 0) > 0) && (
+              {(["DISCOUNT_2K","DISCOUNT_5K","DISCOUNT_10K","DISCOUNT_20K"].includes(winningPrize.rewardType) || (winningPrize.discountAmount ?? 0) > 0) && (
                 <div style={{ marginTop: "6px", color: "#4ade80", fontWeight: 700 }}>
                   🎟️ Đã nạp Voucher giảm {new Intl.NumberFormat("vi-VN",{style:"currency",currency:"VND"}).format(winningPrize.discountAmount ?? 0)} vào ví! Trận sau trừ tiền lun nha!
                 </div>

@@ -45,7 +45,9 @@ export async function POST(req: NextRequest) {
       weight: Math.max(0.01, Number(opt.weight) || 1),
       rewardType: opt.rewardType || "NONE",
       discountAmount:
-        opt.rewardType === "DISCOUNT_10K"
+        opt.rewardType === "DISCOUNT_20K"
+          ? 20000
+          : opt.rewardType === "DISCOUNT_10K"
           ? 10000
           : opt.rewardType === "DISCOUNT_5K"
           ? 5000

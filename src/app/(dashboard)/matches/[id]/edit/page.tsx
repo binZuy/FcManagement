@@ -217,6 +217,7 @@ const DrinksItem = memo(function DrinksItem({
   onDrinksGuestCountChange: (memberId: string, val: number) => void;
 }) {
   const isDrinks = att?.isDrinks ?? false;
+  const isAbsent = att?.status !== "ATTENDED";
 
   return (
     <div
@@ -270,6 +271,11 @@ const DrinksItem = memo(function DrinksItem({
             </div>
             <div style={{ fontSize: "0.72rem", color: "var(--muted-foreground)" }}>
               Mã: <span style={{ color: "var(--primary)", fontWeight: 600 }}>{member.code}</span>
+              {isAbsent && (
+                <span style={{ marginLeft: "6px", color: "#94a3b8", fontStyle: "italic" }}>
+                  · Không đá
+                </span>
+              )}
             </div>
           </div>
         </label>
@@ -346,6 +352,7 @@ export default function MatchEditPage({ params }: Params) {
   const [attendances, setAttendances] = useState<Record<string, any>>({});
   const [allMembers, setAllMembers] = useState<any[]>([]);
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [drinksSearchQuery, setDrinksSearchQuery] = useState<string>("");
 
   useEffect(() => {
     async function fetchData() {
@@ -446,20 +453,33 @@ export default function MatchEditPage({ params }: Params) {
   }, []);
 
   const handleToggleDrinks = useCallback((memberId: string, checked: boolean) => {
-    setAttendances((prev) => ({
-      ...prev,
-      [memberId]: {
-        ...prev[memberId],
-        isDrinks: checked,
-        drinksGuestCount: checked ? (prev[memberId]?.drinksGuestCount ?? prev[memberId]?.guestCount ?? 0) : 0,
-      },
-    }));
+    setAttendances((prev) => {
+      const current = prev[memberId] ?? {
+        memberId,
+        status: "ABSENT",
+        guestCount: 0,
+        teamSide: null,
+        isDrinks: false,
+        drinksGuestCount: 0,
+      };
+      return {
+        ...prev,
+        [memberId]: {
+          ...current,
+          isDrinks: checked,
+          drinksGuestCount: checked ? (current.drinksGuestCount ?? current.guestCount ?? 0) : 0,
+        },
+      };
+    });
   }, []);
 
   const handleDrinksGuestCountChange = useCallback((memberId: string, val: number) => {
     setAttendances((prev) => ({
       ...prev,
-      [memberId]: { ...prev[memberId], drinksGuestCount: val },
+      [memberId]: {
+        ...(prev[memberId] ?? { memberId, status: "ABSENT", guestCount: 0, teamSide: null, isDrinks: true }),
+        drinksGuestCount: val,
+      },
     }));
   }, []);
 
@@ -590,8 +610,8 @@ export default function MatchEditPage({ params }: Params) {
   const teamBHeads = Object.values(attendances)
     .filter((a) => a.status === "ATTENDED" && a.teamSide === "TEAM_B")
     .reduce((sum, a) => sum + 1 + (a.guestCount || 0), 0);
-  const totalDrinksMemberCount = Object.values(attendances).filter((a) => a.status === "ATTENDED" && a.isDrinks).length;
-  const totalDrinksGuestsCount = Object.values(attendances).reduce((sum, a) => sum + (a.status === "ATTENDED" && a.isDrinks ? (a.drinksGuestCount || 0) : 0), 0);
+  const totalDrinksMemberCount = Object.values(attendances).filter((a) => a.isDrinks).length;
+  const totalDrinksGuestsCount = Object.values(attendances).reduce((sum, a) => sum + (a.isDrinks ? (a.drinksGuestCount || 0) : 0), 0);
   const totalDrinksCount = totalDrinksMemberCount + totalDrinksGuestsCount;
 
   // 1. LUỒNG 1: LƯU THAY ĐỔI / ĐIỂM DANH NHÁP (Giữ nguyên trạng thái UPCOMING, chưa đổi DONE, chưa tạo phiên tính tiền)
@@ -973,24 +993,26 @@ export default function MatchEditPage({ params }: Params) {
           </div>
 
           {/* Action Buttons Tiền nước 1-Click */}
-          {totalAttendedCount > 0 && (
+          {allMembers.length > 0 && (
             <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-              <button
-                type="button"
-                onClick={handleSelectAllDrinks}
-                style={{
-                  padding: "4px 10px",
-                  borderRadius: "6px",
-                  background: "rgba(34,197,94,0.12)",
-                  border: "1px solid rgba(34,197,94,0.3)",
-                  color: "#4ade80",
-                  fontSize: "0.75rem",
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-              >
-                ☑️ Tất cả
-              </button>
+              {totalAttendedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleSelectAllDrinks}
+                  style={{
+                    padding: "4px 10px",
+                    borderRadius: "6px",
+                    background: "rgba(34,197,94,0.12)",
+                    border: "1px solid rgba(34,197,94,0.3)",
+                    color: "#4ade80",
+                    fontSize: "0.75rem",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  ☑️ Tất cả người đá
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleDeselectAllDrinks}
@@ -1027,29 +1049,65 @@ export default function MatchEditPage({ params }: Params) {
           </div>
         </div>
 
-        <div style={{ fontSize: "0.8rem", color: "var(--muted-foreground)", marginBottom: "10px", fontWeight: 500 }}>
-          Danh sách thành viên uống nước:
-        </div>
-        
-        {totalAttendedCount === 0 ? (
-          <div style={{ textAlign: "center", padding: "16px 10px", background: "rgba(30,41,59,0.2)", borderRadius: "8px", color: "var(--muted-foreground)", fontSize: "0.82rem" }}>
-            Vui lòng đánh dấu thành viên Có mặt ở Bước 2 trước.
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginBottom: "10px" }}>
+          <div style={{ fontSize: "0.8rem", color: "var(--muted-foreground)", fontWeight: 500 }}>
+            Danh sách uống nước (chọn được cả người không đá):
           </div>
-        ) : (
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(250px, 1fr))", gap: "10px", maxHeight: "360px", overflowY: "auto", paddingRight: "4px" }}>
-            {allMembers
-              .filter((m) => attendances[m.id]?.status === "ATTENDED")
-              .map((member) => (
+          <div style={{ position: "relative", minWidth: "220px", flex: "0 1 260px" }}>
+            <input
+              type="text"
+              value={drinksSearchQuery}
+              onChange={(e) => setDrinksSearchQuery(e.target.value)}
+              placeholder="Tìm người uống nước..."
+              className="form-input"
+              style={{
+                width: "100%",
+                padding: "6px 10px 6px 32px",
+                fontSize: "0.8rem",
+              }}
+            />
+            <Search
+              size={14}
+              style={{
+                position: "absolute",
+                left: "10px",
+                top: "50%",
+                transform: "translateY(-50%)",
+                color: "var(--muted-foreground)",
+                pointerEvents: "none",
+              }}
+            />
+          </div>
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(250px, 1fr))", gap: "10px", maxHeight: "360px", overflowY: "auto", paddingRight: "4px" }}>
+          {allMembers
+            .filter((m) => {
+              if (!drinksSearchQuery.trim()) return true;
+              const q = drinksSearchQuery.toLowerCase();
+              return m.user.name.toLowerCase().includes(q) || m.code.toLowerCase().includes(q);
+            })
+            .sort((a, b) => {
+              const aAtt = attendances[a.id]?.status === "ATTENDED" ? 1 : 0;
+              const bAtt = attendances[b.id]?.status === "ATTENDED" ? 1 : 0;
+              if (aAtt !== bAtt) return bAtt - aAtt;
+              const aDrk = attendances[a.id]?.isDrinks ? 1 : 0;
+              const bDrk = attendances[b.id]?.isDrinks ? 1 : 0;
+              return bDrk - aDrk;
+            })
+            .map((member) => {
+              const att = attendances[member.id] ?? { memberId: member.id, status: "ABSENT", guestCount: 0, teamSide: null, isDrinks: false, drinksGuestCount: 0 };
+              return (
                 <DrinksItem
                   key={member.id}
                   member={member}
-                  att={attendances[member.id]}
+                  att={att}
                   onToggleDrinks={handleToggleDrinks}
                   onDrinksGuestCountChange={handleDrinksGuestCountChange}
                 />
-              ))}
-          </div>
-        )}
+              );
+            })}
+        </div>
       </div>
 
       {/* BƯỚC 4: VINH DANH MOTM & KỶ NIỆM ẢNH */}

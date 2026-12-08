@@ -24,6 +24,7 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
     const record = await prisma.paymentRecord.findUnique({
       where: { id: realId },
       include: {
+        member: { select: { code: true, user: { select: { name: true } } } },
         session: {
           include: { match: { include: { attendances: true } } }
         }
@@ -67,7 +68,10 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
       await checkAndAwardCleanPaymentSpin(record.memberId);
       // Nếu là khoản phạt nộp chậm -> cộng vào quỹ thưởng
       if (record.session?.code === LATE_PENALTY_SESSION_CODE && finalAmountPaid > 0) {
-        await addToRewardPool(finalAmountPaid, `Admin xác nhận nộp phạt chậm của member ${record.memberId}`);
+        const mName = record.member?.user?.name
+          ? `${record.member.user.name} (${record.member.code})`
+          : record.member?.code || record.memberId;
+        await addToRewardPool(finalAmountPaid, "Nộp phạt chậm (Admin xác nhận)", mName);
       }
     }
 

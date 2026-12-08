@@ -30,6 +30,8 @@ const ATTENDANCE_STATUS: Record<string, { label: string; color: string; bg: stri
 
 type Params = { params: Promise<{ id: string }> };
 
+const isPlayerAtt = (a: { status: string }) => a.status === "ATTENDED" || a.status === "LATE";
+
 export default async function MatchDetailPage({ params }: Params) {
   const { id } = await params;
   const session = await auth();
@@ -136,6 +138,7 @@ export default async function MatchDetailPage({ params }: Params) {
   const statusCfg = STATUS_CONFIG[match.status] ?? STATUS_CONFIG.UPCOMING;
   const resultCfg = match.result ? RESULT_CONFIG[match.result] : null;
   const attendedList = match.attendances.filter((a) => a.status === "ATTENDED");
+  const drinkOnlyCount = match.attendances.filter((a) => !isPlayerAtt(a) && a.isDrinks).length;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
@@ -296,7 +299,7 @@ export default async function MatchDetailPage({ params }: Params) {
       {/* DANH SÁCH ĐIỂM DANH RESPONSIVE (Web Table & Mobile Cards) */}
       <div className="glass-card" style={{ padding: "20px" }}>
         <h2 style={{ fontSize: "1.05rem", fontWeight: 700, marginBottom: "16px", color: "var(--card-foreground)", display: "flex", alignItems: "center", gap: "8px" }}>
-          <UserCheck size={18} color="var(--primary)" /> Danh sách điểm danh ({match.attendances.filter(a => a.status === "ATTENDED" || a.status === "LATE").length} có mặt)
+          <UserCheck size={18} color="var(--primary)" /> Danh sách điểm danh ({match.attendances.filter(a => isPlayerAtt(a)).length} có mặt{drinkOnlyCount > 0 ? ` · ${drinkOnlyCount} chỉ uống nước` : ""})
         </h2>
 
         {match.attendances.length === 0 ? (
@@ -317,9 +320,11 @@ export default async function MatchDetailPage({ params }: Params) {
                 </thead>
                 <tbody>
                   {match.attendances
-                    .filter((a) => a.status === "ATTENDED" || a.status === "LATE")
+                    .filter((a) => isPlayerAtt(a) || a.isDrinks)
                     .map((a) => {
-                    const st = ATTENDANCE_STATUS[a.status] ?? { label: a.status, color: "white", bg: "transparent" };
+                    const st = !isPlayerAtt(a) && a.isDrinks
+                      ? { label: "Chỉ uống nước", color: "#38bdf8", bg: "rgba(56,189,248,0.15)" }
+                      : (ATTENDANCE_STATUS[a.status] ?? { label: a.status, color: "white", bg: "transparent" });
                     return (
                       <tr key={a.id}>
                         <td>
@@ -389,9 +394,11 @@ export default async function MatchDetailPage({ params }: Params) {
             {/* 📱 MOBILE COMPACT CARDS */}
             <div className="mobile-only-cards" style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
               {match.attendances
-                .filter((a) => a.status === "ATTENDED" || a.status === "LATE")
+                .filter((a) => isPlayerAtt(a) || a.isDrinks)
                 .map((a) => {
-                const st = ATTENDANCE_STATUS[a.status] ?? { label: a.status, color: "white", bg: "transparent" };
+                const st = !isPlayerAtt(a) && a.isDrinks
+                      ? { label: "Chỉ uống nước", color: "#38bdf8", bg: "rgba(56,189,248,0.15)" }
+                      : (ATTENDANCE_STATUS[a.status] ?? { label: a.status, color: "white", bg: "transparent" });
                 const assignedTeam = playerTeamMap.get(a.memberId);
                 return (
                   <div

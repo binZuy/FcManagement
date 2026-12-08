@@ -27,6 +27,7 @@ export async function POST(req: NextRequest) {
     const records = await prisma.paymentRecord.findMany({
       where: { id: { in: realIds } },
       include: {
+        member: { select: { code: true, user: { select: { name: true } } } },
         session: {
           include: { match: { include: { attendances: true } } }
         }
@@ -82,7 +83,10 @@ export async function POST(req: NextRequest) {
     // Cộng vào Quỹ thưởng các khoản phạt nộp chậm được thanh toán
     for (const r of records) {
       if (r.session?.code === LATE_PENALTY_SESSION_CODE && r.amountRequired > 0) {
-        await addToRewardPool(r.amountRequired, `Bulk paid nộp phạt chậm của member ${r.memberId}`);
+        const mName = r.member?.user?.name
+          ? `${r.member.user.name} (${r.member.code})`
+          : r.member?.code || r.memberId;
+        await addToRewardPool(r.amountRequired, "Nộp phạt chậm (Đóng hàng loạt)", mName);
       }
     }
 

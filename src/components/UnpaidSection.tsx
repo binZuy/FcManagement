@@ -118,9 +118,14 @@ export function UnpaidSection({
   const selectedRecords = unpaidRecords.filter((r) => selectedIds.has(r.id));
   const selectedTotal = selectedRecords.reduce((sum, r) => sum + (r.amountRequired - r.amountPaid), 0);
 
-  // Phân loại voucher: voucher giảm tiền sân vs đặc quyền giao lưu
+  // Phân loại voucher: voucher giảm tiền sân vs đặc quyền giao lưu (bỏ qua các ô NONE như Cùng đội binzuy / Đen thế)
   const discountableRewards = activeRewards.filter((rw) => rw.discountAmount > 0 || rw.isFreeMatch);
-  const perkRewards = activeRewards.filter((rw) => !rw.discountAmount && !rw.isFreeMatch);
+  const perkRewards = activeRewards.filter(
+    (rw) =>
+      !rw.discountAmount &&
+      !rw.isFreeMatch &&
+      (rw.isFreeDrink || rw.label.toLowerCase().includes("motm"))
+  );
 
   // Tính discount nếu có voucher được áp dụng (hỗ trợ nhiều voucher)
   const appliedRewards = discountableRewards.filter((rw) => appliedRewardIds.includes(rw.id));

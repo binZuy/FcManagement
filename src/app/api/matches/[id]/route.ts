@@ -179,6 +179,9 @@ async function handleUpdateMatch(request: NextRequest, { params }: Params) {
 
   const getSide = (a: { teamSide?: TeamSide | null }) => a.teamSide ?? TeamSide.TEAM_A;
   const active = match.attendances.filter(a => a.status === AttendStatus.ATTENDED || a.status === AttendStatus.LATE);
+  const toUpdateAttendances = match.attendances.filter(
+    a => a.status === AttendStatus.ATTENDED || a.status === AttendStatus.LATE || a.isDrinks
+  );
   const totalHeads = active.reduce((s, a) => s + 1 + (a.guestCount || 0), 0);
   const winningTeamSide = currentResult === "WIN" ? TeamSide.TEAM_A : currentResult === "LOSE" ? TeamSide.TEAM_B : null;
   const losingTeamSide = winningTeamSide === TeamSide.TEAM_A ? TeamSide.TEAM_B : winningTeamSide === TeamSide.TEAM_B ? TeamSide.TEAM_A : null;
@@ -186,14 +189,16 @@ async function handleUpdateMatch(request: NextRequest, { params }: Params) {
   const winningHeads = winningTeamSide ? active.filter(a => getSide(a) === winningTeamSide).reduce((s, a) => s + 1 + (a.guestCount || 0), 0) : 0;
   const losingHeads = losingTeamSide ? active.filter(a => getSide(a) === losingTeamSide).reduce((s, a) => s + 1 + (a.guestCount || 0), 0) : 0;
 
-  const drinkHeads = active.reduce((s, a) => s + (a.isDrinks ? 1 + (a.drinksGuestCount || 0) : 0), 0);
+  // Tiền nước tính trên TẤT CẢ người uống (kể cả thành viên không tham gia đá bóng)
+  const drinkHeads = match.attendances.reduce((s, a) => s + (a.isDrinks ? 1 + (a.drinksGuestCount || 0) : 0), 0);
   const drinksFeePerHead = drinkHeads > 0 && updated.drinksFeeTotal ? updated.drinksFeeTotal / drinkHeads : 0;
 
-  if (active.length > 0) {
-    await Promise.all(active.map(a => {
+  if (toUpdateAttendances.length > 0) {
+    await Promise.all(toUpdateAttendances.map(a => {
+      const isPlayer = a.status === AttendStatus.ATTENDED || a.status === AttendStatus.LATE;
       const side = getSide(a);
       let memberResult: MatchResult | null = null;
-      if (currentResult) {
+      if (isPlayer && currentResult) {
         if (side === TeamSide.TEAM_A) memberResult = currentResult as MatchResult;
         else if (side === TeamSide.TEAM_B) {
           if (currentResult === "WIN") memberResult = MatchResult.LOSE;
@@ -202,7 +207,7 @@ async function handleUpdateMatch(request: NextRequest, { params }: Params) {
         } else memberResult = currentResult as MatchResult;
       }
 
-      const fpH = resolveFeePH({
+      const fpH = isPlayer ? resolveFeePH({
         matchType: currentType,
         result: currentResult,
         feeSplitMethod: updated.feeSplitMethod || "EQUAL",
@@ -215,9 +220,9 @@ async function handleUpdateMatch(request: NextRequest, { params }: Params) {
         totalHeads,
         winningHeads,
         losingHeads,
-      });
+      }) : 0;
 
-      const feeAssigned = fpH * (1 + (a.guestCount || 0));
+      const feeAssigned = isPlayer ? fpH * (1 + (a.guestCount || 0)) : 0;
       const drinksFeeAssigned = (a.isDrinks ? 1 + (a.drinksGuestCount || 0) : 0) * drinksFeePerHead;
 
       return prisma.matchAttendance.update({
@@ -270,7 +275,12 @@ export async function POST(request: NextRequest, { params }: Params) {
     where: { id },
     include: {
       attendances: {
-        where: { status: { in: [AttendStatus.ATTENDED, AttendStatus.LATE] } },
+        where: {
+          OR: [
+            { status: { in: [AttendStatus.ATTENDED, AttendStatus.LATE] } },
+            { isDrinks: true },
+          ],
+        },
       },
       paymentSessions: { include: { paymentRecords: true } },
     },
@@ -300,13 +310,14 @@ export async function POST(request: NextRequest, { params }: Params) {
     return NextResponse.json({ data: paySession, warning: "Chưa có thành viên điểm danh" }, { status: 200 });
   }
 
+  const players = active.filter(a => a.status === AttendStatus.ATTENDED || a.status === AttendStatus.LATE);
   const getSide = (a: { teamSide?: TeamSide | null }) => a.teamSide ?? TeamSide.TEAM_A;
-  const totalHeads = active.reduce((s, a) => s + 1 + (a.guestCount || 0), 0);
+  const totalHeads = players.reduce((s, a) => s + 1 + (a.guestCount || 0), 0);
   const winningTeamSide = match.result === MatchResult.WIN ? TeamSide.TEAM_A : match.result === MatchResult.LOSE ? TeamSide.TEAM_B : null;
   const losingTeamSide = winningTeamSide === TeamSide.TEAM_A ? TeamSide.TEAM_B : winningTeamSide === TeamSide.TEAM_B ? TeamSide.TEAM_A : null;
 
-  const winningHeads = winningTeamSide ? active.filter(a => getSide(a) === winningTeamSide).reduce((s, a) => s + 1 + (a.guestCount || 0), 0) : 0;
-  const losingHeads = losingTeamSide ? active.filter(a => getSide(a) === losingTeamSide).reduce((s, a) => s + 1 + (a.guestCount || 0), 0) : 0;
+  const winningHeads = winningTeamSide ? players.filter(a => getSide(a) === winningTeamSide).reduce((s, a) => s + 1 + (a.guestCount || 0), 0) : 0;
+  const losingHeads = losingTeamSide ? players.filter(a => getSide(a) === losingTeamSide).reduce((s, a) => s + 1 + (a.guestCount || 0), 0) : 0;
 
   const drinkHeads = active.reduce((s, a) => s + (a.isDrinks ? 1 + (a.drinksGuestCount || 0) : 0), 0);
   const drinksFeePerHead = drinkHeads > 0 && match.drinksFeeTotal ? match.drinksFeeTotal / drinkHeads : 0;
@@ -315,8 +326,9 @@ export async function POST(request: NextRequest, { params }: Params) {
 
   await Promise.all(
     active.map(async (a) => {
+      const isPlayer = a.status === AttendStatus.ATTENDED || a.status === AttendStatus.LATE;
       const side = getSide(a);
-      const fpH = resolveFeePH({
+      const fpH = isPlayer ? resolveFeePH({
         matchType: match.matchType,
         result: match.result,
         feeSplitMethod: match.feeSplitMethod || "EQUAL",
@@ -329,22 +341,24 @@ export async function POST(request: NextRequest, { params }: Params) {
         totalHeads,
         winningHeads,
         losingHeads,
-      });
+      }) : 0;
 
       const selfFee = fpH + (a.isDrinks ? drinksFeePerHead : 0);
-      const guestFee = (a.guestCount || 0) * fpH + (a.isDrinks ? (a.drinksGuestCount || 0) : 0) * drinksFeePerHead;
+      const guestFee = (isPlayer ? (a.guestCount || 0) * fpH : 0) + (a.isDrinks ? (a.drinksGuestCount || 0) : 0) * drinksFeePerHead;
       const totalFee = Math.round(selfFee + guestFee);
 
-      const noteText = (a.guestCount || 0) > 0
-        ? `Bạn: ${a.guestCount} người (+${Math.round(guestFee).toLocaleString("vi-VN")}đ)`
-        : null;
+      const noteText = !isPlayer && a.isDrinks
+        ? ((a.drinksGuestCount || 0) > 0 ? `Chỉ uống nước (+${a.drinksGuestCount} bạn)` : "Chỉ uống nước")
+        : ((a.guestCount || 0) > 0
+          ? `Bạn: ${a.guestCount} người (+${Math.round(guestFee).toLocaleString("vi-VN")}đ)`
+          : null);
 
       const existingRecord = existingRecords.find(r => r.memberId === a.memberId);
 
       const attendanceUpdate = prisma.matchAttendance.update({
         where: { id: a.id },
         data: {
-          feeAssigned: fpH * (1 + (a.guestCount || 0)),
+          feeAssigned: isPlayer ? fpH * (1 + (a.guestCount || 0)) : 0,
           drinksFeeAssigned: (a.isDrinks ? 1 + (a.drinksGuestCount || 0) : 0) * drinksFeePerHead,
         },
       });
