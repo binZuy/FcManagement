@@ -88,14 +88,20 @@ export interface ParsedContent {
 
 /**
  * Parse nội dung chuyển khoản linh hoạt:
- * Hỗ trợ các trường hợp ngân hàng tự thêm tiền tố (VD: "140736621638-FCKTX AWU-GX83...")
+ * Hỗ trợ mọi biến thể ngân hàng:
+ * - Có gạch ngang: "... FCKTX NVA-A1B2C3 ..."
+ * - Viết liền không gạch ngang: "... FCKTX NVAA1B2C3 ..." hoặc "... FCKTX A1B2C3 ..."
+ * - Ngân hàng đổi "-" thành dấu cách: "... FCKTX T LCHXMW ..."
+ * - Có tiền tố/hậu tố ngân hàng: "140736621638-FCKTX AWU-GX83AB ..."
  */
 export function parseSepayContent(content: string): ParsedContent {
   if (!content) return { memberCode: null, bundleCode: null, sessionCode: null };
   const upper = content.toUpperCase().trim();
 
   // Pattern 1a (Bundle có gạch ngang): "... FCKTX NVA-A1B2C3 ..." hoặc "... FCK NVA-A1B2C3 ..."
-  const bundleDashMatch = upper.match(/(?:FCK|FCKTX|FCM|FC)\s+([A-Z0-9]+)-([A-Z0-9]{4,8})(?:\s|[^A-Z0-9]|$)/);
+  const bundleDashMatch = upper.match(
+    /(?:FCKTX|FCKX|FCK|FCM|FC)\s+([A-Z0-9]+)-([A-Z0-9]{4,8})(?:\s|[^A-Z0-9]|$)/
+  );
   if (bundleDashMatch) {
     return {
       memberCode: bundleDashMatch[1],
@@ -104,16 +110,30 @@ export function parseSepayContent(content: string): ParsedContent {
     };
   }
 
-  // Pattern 1b (Bundle không gạch ngang): "... FCKTX NVAA1B2C3 ..." hoặc "... FCKTX A1B2C3 ..."
-  const bundleDirectMatch = upper.match(/(?:FCK|FCKTX|FCM|FC)\s+([A-Z0-9]{4,16})(?:\s|[^A-Z0-9]|$)/);
+  // Pattern 1b (Bundle không gạch ngang hoặc ngăn cách bằng khoảng trắng):
+  // - "... FCKTX NVAA1B2C3 ..." (token1 >= 7 ký tự -> memberCode + 6 ký tự bundleCode)
+  // - "... FCKTX A1B2C3 ..." (token1 == 6 ký tự -> bundleCode)
+  // - "... FCKTX T LCHXMW ..." (token1 1..5 ký tự + khoảng trắng + token2 đúng 6 ký tự)
+  const bundleDirectMatch = upper.match(
+    /(?:FCKTX|FCKX|FCK|FCM|FC)\s+([A-Z0-9]{1,16})(?:\s+([A-Z0-9]{4,12}))?(?:\s|[^A-Z0-9]|$)/
+  );
   if (bundleDirectMatch) {
-    const rawCode = bundleDirectMatch[1];
-    if (rawCode.length >= 7) {
-      const bundleCode = rawCode.slice(-6);
-      const memberCode = rawCode.slice(0, -6);
+    const token1 = bundleDirectMatch[1];
+    const token2 = bundleDirectMatch[2];
+
+    if (token1.length >= 7) {
+      const bundleCode = token1.slice(-6);
+      const memberCode = token1.slice(0, -6);
       return { memberCode, bundleCode, sessionCode: null };
-    } else if (rawCode.length === 6) {
-      return { memberCode: null, bundleCode: rawCode, sessionCode: null };
+    }
+
+    if (token1.length === 6) {
+      return { memberCode: null, bundleCode: token1, sessionCode: null };
+    }
+
+    // Trường hợp ngân hàng đổi "-" thành khoảng trắng: "FCKTX T LCHXMW"
+    if (token1.length <= 5 && token2 && token2.length === 6) {
+      return { memberCode: token1, bundleCode: token2, sessionCode: null };
     }
   }
 
@@ -145,9 +165,9 @@ export async function processSepayTransaction(
   bundleCode?: string;
   sessionCode?: string;
 }> {
-  const { memberCode, bundleCode, sessionCode } = parseSepayContent(
-    payload.content ?? payload.description ?? ""
-  );
+  const rawContent = payload.content ?? payload.description ?? "";
+  const upperContent = rawContent.toUpperCase();
+  const { memberCode, bundleCode, sessionCode } = parseSepayContent(rawContent);
 
   // Ép kiểu Date an toàn (tránh Invalid Date gây rớt Prisma)
   let txDate = new Date();
@@ -170,7 +190,7 @@ export async function processSepayTransaction(
       gateway: payload.gateway ?? "UNKNOWN",
       accountNumber: payload.accountNumber ?? "",
       transferAmount: payload.transferAmount ?? 0,
-      content: payload.content ?? payload.description ?? "",
+      content: rawContent,
       referenceCode: payload.referenceCode ?? "",
       transactionDate: txDate,
       isMatched: false,
@@ -181,49 +201,66 @@ export async function processSepayTransaction(
     },
   });
 
-  // ── Path A: Match theo Bundle (format mới) ─────────────────────────────────
-  if (bundleCode) {
-    let bundle = await prisma.paymentBundle.findFirst({
-      where: {
-        bundleCode: { equals: bundleCode, mode: "insensitive" },
-        status: { not: BundleStatus.PAID },
-      },
+  // ── Path A: Match theo Bundle (ưu tiên mã bundle trực tiếp, miễn nhiễm format ngân hàng) ──
+  const bundleInclude = {
+    items: {
       include: {
-        items: {
-          include: {
-            record: {
-              include: { session: { select: { code: true } } },
-            },
-          },
+        record: {
+          include: { session: { select: { code: true } } },
         },
-        member: { select: { code: true, user: { select: { name: true } } } },
       },
-    });
+    },
+    member: { select: { code: true, user: { select: { name: true } } } },
+  };
 
-    if (!bundle && memberCode) {
-      bundle = await prisma.paymentBundle.findFirst({
+  let bundle = bundleCode
+    ? await prisma.paymentBundle.findFirst({
         where: {
-          member: { code: { equals: memberCode, mode: "insensitive" } },
+          bundleCode: { equals: bundleCode, mode: "insensitive" },
           status: { not: BundleStatus.PAID },
         },
-        orderBy: { createdAt: "desc" },
-        include: {
-          items: {
-            include: {
-              record: {
-                include: { session: { select: { code: true } } },
-              },
-            },
-          },
-          member: { select: { code: true, user: { select: { name: true } } } },
-        },
-      });
-    }
+        include: bundleInclude,
+      })
+    : null;
 
-    if (!bundle) {
-      console.warn(`[SePay] Bundle không tìm thấy: memberCode=${memberCode}, bundleCode=${bundleCode}`);
-      return { matched: false, memberCode: memberCode ?? undefined, bundleCode };
-    }
+  // Bước A2: Quét trực tiếp các bundle chưa PAID trong DB đối chiếu với nội dung CK
+  // Giúp nhận diện chính xác bundleCode bất kể ngân hàng đổi "-", xóa dấu cách hay thêm tiền tố/hậu tố
+  if (!bundle && upperContent.length >= 6) {
+    const candidateBundles = await prisma.paymentBundle.findMany({
+      where: {
+        status: { in: [BundleStatus.PENDING, BundleStatus.EXPIRED] },
+        items: { some: {} },
+      },
+      orderBy: { createdAt: "desc" },
+      include: bundleInclude,
+    });
+
+    bundle =
+      candidateBundles.find((b) => {
+        const code = b.bundleCode.toUpperCase();
+        if (code.length < 6 || !upperContent.includes(code)) return false;
+        const escaped = code.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        // Khớp nếu bundleCode đứng độc lập (cách bởi dấu/khoảng trắng) HOẶC nối liền sau prefix/memberCode
+        const standaloneRe = new RegExp(`(?:^|[^A-Z0-9])${escaped}(?:[^A-Z0-9]|$)`);
+        const prefixedRe = new RegExp(`(?:FCKTX|FCKX|FCK|FCM|FC)[A-Z0-9\\s-]*${escaped}(?:[^A-Z0-9]|$)`);
+        return standaloneRe.test(upperContent) || prefixedRe.test(upperContent);
+      }) ?? null;
+  }
+
+  // Bước A3: Fallback theo mã thành viên nếu chỉ nhận diện được memberCode (khi dùng QR cũ đã thanh toán)
+  if (!bundle && bundleCode && memberCode) {
+    bundle = await prisma.paymentBundle.findFirst({
+      where: {
+        member: { code: { equals: memberCode, mode: "insensitive" } },
+        status: { in: [BundleStatus.PENDING, BundleStatus.EXPIRED] },
+        items: { some: {} },
+      },
+      orderBy: { createdAt: "desc" },
+      include: bundleInclude,
+    });
+  }
+
+  if (bundle) {
 
     // ── KIỂM TRA SỐ TIỀN CHUYỂN KHOẢN VỚI TỔNG TIỀN BUNDLE ──
     // Nếu chuyển ít hơn tổng tiền bundle (dung sai 1đ làm tròn):
@@ -319,6 +356,9 @@ export async function processSepayTransaction(
       memberCode: bundle.member?.code ?? memberCode ?? undefined,
       bundleCode: bundle.bundleCode,
     };
+  } else if (bundleCode) {
+    console.warn(`[SePay] Bundle không tìm thấy: memberCode=${memberCode}, bundleCode=${bundleCode}`);
+    return { matched: false, memberCode: memberCode ?? undefined, bundleCode };
   }
 
   // ── Path B: Match theo Session (legacy format) ─────────────────────────────

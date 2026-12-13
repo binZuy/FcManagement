@@ -49,8 +49,8 @@ export async function GET(_req: NextRequest, { params }: Params) {
     });
   }
 
-  const prefix = process.env.NEXT_PUBLIC_TRANSFER_PREFIX ?? "FCKX";
-  const qrContent = `${prefix} ${bundle.member.code}-${bundle.bundleCode}`;
+  const prefix = process.env.NEXT_PUBLIC_TRANSFER_PREFIX ?? "FCKTX";
+  const qrContent = `${prefix} ${bundle.member.code}${bundle.bundleCode}`;
 
   return NextResponse.json({ bundle, qrContent, expired: false });
 }

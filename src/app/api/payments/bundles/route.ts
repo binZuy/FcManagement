@@ -137,7 +137,8 @@ export async function POST(req: NextRequest) {
     );
     const totalAmount = Math.max(0, rawTotalAmount - discount);
     const prefix = process.env.NEXT_PUBLIC_TRANSFER_PREFIX ?? "FCKTX";
-    const qrContent = `${prefix} ${member.code}-${bundleCode}`;
+    // Không dùng dấu "-" vì nhiều ngân hàng đổi "-" thành khoảng trắng hoặc xóa bỏ
+    const qrContent = `${prefix} ${member.code}${bundleCode}`;
     const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
 
     // Buoc 4: Tao bundle + items (1 DB call duy nhat)
